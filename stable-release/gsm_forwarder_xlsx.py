@@ -12,8 +12,10 @@ from openpyxl import load_workbook
 
 PORT = "/dev/serial/by-id/usb-SimTech__Incorporated_SimTech__Incorporated_0123456789ABCDEF-if04-port0"
 BAUD = 115200
+# This error handling solution is temporary due to an unknown usb protocol error 
 MAX_PORT_ERRORS = 10
 port_error_count = 0
+#
 SCHEDULE_CHECK_INTERVAL = 30
 SMS_CHECK_INTERVAL = 1
 
