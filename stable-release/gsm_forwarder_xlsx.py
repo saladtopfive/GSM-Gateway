@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import serial
+import subprocess
 import time
 import datetime
 import pytz
@@ -11,7 +12,8 @@ from openpyxl import load_workbook
 
 PORT = "/dev/serial/by-id/usb-SimTech__Incorporated_SimTech__Incorporated_0123456789ABCDEF-if04-port0"
 BAUD = 115200
-
+MAX_PORT_ERRORS = 10
+port_error_count = 0
 SCHEDULE_CHECK_INTERVAL = 30
 SMS_CHECK_INTERVAL = 1
 
@@ -287,6 +289,7 @@ def main():
     ser = None
     last_number = None
     last_schedule_check = 0
+    global port_error_count
 
     while True:
 
@@ -302,6 +305,24 @@ def main():
                 send_at(ser, 'AT+CSCS="GSM"', log_cmd=True)
                 send_at(ser, 'AT+CPMS="ME","ME","ME"', log_cmd=True)
             else:
+                port_error_count += 1
+                
+                log.error(
+                        "Nie można otworzyc portu (%d/%d)",
+                        port_error_count,
+                        MAX_PORT_ERRORS
+                )
+
+                if port_error_count >= MAX_PORT_ERRORS:
+                    log.critical(
+                            "10 kolejnych bledow portu USB. Restartuje Raspberry PI..."
+                    )
+                    time.sleep(2)
+                    subprocess.run(["sudo", "reboot"])
+
+                    while True:
+                        time.sleep(60)
+
                 time.sleep(5)
                 continue
 
