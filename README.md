@@ -1,4 +1,4 @@
-# 📞 GSM Call Forwarding Scheduler  
+# GSM Call Forwarding Scheduler  
 Automatic management of call forwarding on a GSM modem based on a schedule stored in an Excel file.
 
 ## Overview
