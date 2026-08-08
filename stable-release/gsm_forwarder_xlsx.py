@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+
 import serial
 import subprocess
 import time
@@ -10,14 +11,18 @@ import sys
 import re
 from openpyxl import load_workbook
 
+
 PORT = "/dev/serial/by-id/usb-SimTech__Incorporated_SimTech__Incorporated_0123456789ABCDEF-if04-port0"
 BAUD = 115200
-# This error handling solution is temporary due to an unknown usb protocol error 
+
+# This error handling solution is temporary due to an unknown USB protocol error
 MAX_PORT_ERRORS = 10
 port_error_count = 0
-#
+
+
 SCHEDULE_CHECK_INTERVAL = 120
 SMS_CHECK_INTERVAL = 160
+HEARTBEAT_INTERVAL = 600
 
 LOCAL_TZ = pytz.timezone("Europe/Warsaw")
 
@@ -25,6 +30,7 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 XLSX_FILE = os.path.join(SCRIPT_DIR, "schedule.xlsx")
 
 PHONE_REGEX = re.compile(r"^(?:\+48)?\d{9}$")
+
 
 logging.basicConfig(
     level=logging.INFO,
@@ -41,6 +47,7 @@ def open_modem():
         ser = serial.Serial(PORT, BAUD, timeout=2)
         log.info("Polaczono z modemem")
         return ser
+
     except Exception as e:
         log.error("Nie mozna otworzyc portu: %s", e)
         return None
@@ -49,7 +56,7 @@ def open_modem():
 def send_at(ser, cmd, timeout=10, log_cmd=False):
     try:
         ser.reset_input_buffer()
-    except:
+    except Exception:
         pass
 
     ser.write((cmd + "\r").encode())
@@ -88,6 +95,7 @@ def send_at(ser, cmd, timeout=10, log_cmd=False):
 
     return response
 
+
 def enable_forwarding(ser, number):
     log.info("Ustawiam przekierowanie rozmow na %s", number)
 
@@ -102,6 +110,7 @@ def enable_forwarding(ser, number):
         raise RuntimeError(
             f"Nie udalo sie ustawic przekierowania: {repr(resp)}"
         )
+
 
 def disable_forwarding(ser):
     log.info("Wylaczam przekierowanie rozmow")
@@ -121,28 +130,47 @@ def disable_forwarding(ser):
 
 def gsm_sanitize(text):
     replacements = {
-        "ą": "a","ć": "c","ę": "e","ł": "l",
-        "ń": "n","ó": "o","ś": "s",
-        "ź": "z","ż": "z",
-        "Ą": "A","Ć": "C","Ę": "E","Ł": "L",
-        "Ń": "N","Ó": "O","Ś": "S",
-        "Ź": "Z","Ż": "Z",
+        "ą": "a",
+        "ć": "c",
+        "ę": "e",
+        "ł": "l",
+        "ń": "n",
+        "ó": "o",
+        "ś": "s",
+        "ź": "z",
+        "ż": "z",
+        "Ą": "A",
+        "Ć": "C",
+        "Ę": "E",
+        "Ł": "L",
+        "Ń": "N",
+        "Ó": "O",
+        "Ś": "S",
+        "Ź": "Z",
+        "Ż": "Z",
     }
+
     for pl, ascii_char in replacements.items():
         text = text.replace(pl, ascii_char)
+
     return text
 
 
 def is_ucs2_hex(s):
     if len(s) % 4 != 0:
         return False
-    return all(c in "0123456789ABCDEFabcdef" for c in s)
+
+    return all(
+        c in "0123456789ABCDEFabcdef"
+        for c in s
+    )
 
 
 def decode_ucs2(hex_string):
     try:
         return bytes.fromhex(hex_string).decode("utf-16-be")
-    except:
+
+    except Exception:
         return hex_string
 
 
@@ -156,6 +184,7 @@ def send_sms(ser, number, text):
         while len(clean) > max_len:
             parts.append(clean[:max_len])
             clean = clean[max_len:]
+
         parts.append(clean)
 
         for idx, part in enumerate(parts, start=1):
@@ -163,35 +192,65 @@ def send_sms(ser, number, text):
             if len(parts) > 1:
                 part = f"({idx}/{len(parts)}) {part}"
 
-            log.info("Wysylam SMS czesc %d/%d na %s", idx, len(parts), number)
+            log.info(
+                "Wysylam SMS czesc %d/%d na %s",
+                idx,
+                len(parts),
+                number
+            )
 
-            ser.write(f'AT+CMGS="{number}"\r'.encode())
+            ser.write(
+                f'AT+CMGS="{number}"\r'.encode()
+            )
 
             buffer = ""
             start = time.time()
+
             while ">" not in buffer:
-                buffer += ser.read_all().decode(errors="ignore")
+                buffer += ser.read_all().decode(
+                    errors="ignore"
+                )
+
                 if time.time() - start > 5:
-                    log.error("Timeout oczekiwania na >")
+                    log.error(
+                        "Timeout oczekiwania na >"
+                    )
                     return False
+
                 time.sleep(0.1)
 
-            ser.write(part.encode("ascii", errors="ignore") + b"\x1A")
+            ser.write(
+                part.encode(
+                    "ascii",
+                    errors="ignore"
+                ) + b"\x1A"
+            )
 
             response = ""
             start = time.time()
+
             while True:
-                response += ser.read_all().decode(errors="ignore")
+                response += ser.read_all().decode(
+                    errors="ignore"
+                )
 
                 if "+CMGS:" in response and "OK" in response:
                     break
 
-                if "ERROR" in response or "+CMS ERROR" in response:
-                    log.error("Blad wysylki SMS: %s", response.strip())
+                if (
+                    "ERROR" in response
+                    or "+CMS ERROR" in response
+                ):
+                    log.error(
+                        "Blad wysylki SMS: %s",
+                        response.strip()
+                    )
                     return False
 
                 if time.time() - start > 15:
-                    log.error("Timeout potwierdzenia SMS")
+                    log.error(
+                        "Timeout potwierdzenia SMS"
+                    )
                     return False
 
                 time.sleep(0.2)
@@ -200,12 +259,18 @@ def send_sms(ser, number, text):
         return True
 
     except Exception as e:
-        log.error("Wyjatek przy wysylaniu SMS: %s", e)
+        log.error(
+            "Wyjatek przy wysylaniu SMS: %s",
+            e
+        )
         return False
 
 
 def process_all_sms(ser, forward_number):
-    resp = send_at(ser, 'AT+CMGL="ALL"')
+    resp = send_at(
+        ser,
+        'AT+CMGL="ALL"'
+    )
 
     if "+CMGL:" not in resp:
         return
@@ -213,7 +278,12 @@ def process_all_sms(ser, forward_number):
     blocks = resp.split("+CMGL:")
 
     for block in blocks[1:]:
-        lines = [l.strip() for l in block.splitlines() if l.strip()]
+        lines = [
+            line.strip()
+            for line in block.splitlines()
+            if line.strip()
+        ]
+
         if not lines:
             continue
 
@@ -221,10 +291,15 @@ def process_all_sms(ser, forward_number):
         body = lines[1] if len(lines) > 1 else ""
 
         parts = header.split(",")
+
         index = parts[0].strip()
         status = parts[1].replace('"', '').strip()
 
-        sender_match = re.search(r'"([^"]+)"', header)
+        sender_match = re.search(
+            r'"([^"]+)"',
+            header
+        )
+
         if not sender_match:
             continue
 
@@ -236,90 +311,159 @@ def process_all_sms(ser, forward_number):
         if is_ucs2_hex(body):
             body = decode_ucs2(body)
 
-        log.info("SMS idx=%s status=%s od %s: %s", index, status, sender, body)
+        log.info(
+            "SMS idx=%s status=%s od %s: %s",
+            index,
+            status,
+            sender,
+            body
+        )
 
         if not forward_number:
             continue
 
-        forward_text = f"FWD from {sender}:\n{body}"
-        success = send_sms(ser, forward_number, forward_text)
+        forward_text = (
+            f"FWD from {sender}:\n{body}"
+        )
+
+        success = send_sms(
+            ser,
+            forward_number,
+            forward_text
+        )
 
         if success:
-            send_at(ser, f"AT+CMGD={index}")
-            log.info("SMS idx=%s usuniety po przekierowaniu", index)
+            send_at(
+                ser,
+                f"AT+CMGD={index}"
+            )
+
+            log.info(
+                "SMS idx=%s usuniety po przekierowaniu",
+                index
+            )
+
         else:
-            log.warning("Nie udalo sie przekierowac SMS idx=%s - ponowie probe", index)
+            log.warning(
+                "Nie udalo sie przekierowac SMS idx=%s - ponowie probe",
+                index
+            )
 
 
 def load_schedule():
     if not os.path.exists(XLSX_FILE):
+        log.warning(
+            "Nie znaleziono pliku harmonogramu: %s",
+            XLSX_FILE
+        )
         return []
 
-    wb = load_workbook(XLSX_FILE, data_only=True)
+    wb = load_workbook(
+        XLSX_FILE,
+        data_only=True
+    )
+
     ws = wb.active
     schedule = []
 
-    for row in ws.iter_rows(min_row=2, values_only=True):
+    for row in ws.iter_rows(
+        min_row=2,
+        values_only=True
+    ):
         if not row or len(row) < 6:
             continue
 
         sd, ed, st, et, _, num = row[:6]
+
         if not all([sd, ed, st, et]):
             continue
 
         number = str(num).strip()
+
         if not PHONE_REGEX.fullmatch(number):
             continue
 
-        start = LOCAL_TZ.localize(datetime.datetime.combine(sd, st))
-        end = LOCAL_TZ.localize(datetime.datetime.combine(ed, et))
+        start = LOCAL_TZ.localize(
+            datetime.datetime.combine(sd, st)
+        )
 
-        schedule.append((start, end, number))
+        end = LOCAL_TZ.localize(
+            datetime.datetime.combine(ed, et)
+        )
+
+        schedule.append(
+            (start, end, number)
+        )
 
     return schedule
 
 
 def find_active_forward(schedule):
     now = datetime.datetime.now(LOCAL_TZ)
+
     for start, end, number in schedule:
         if start <= now <= end:
             return number
+
     return None
 
-
 def main():
+    global port_error_count
+
     ser = None
     last_number = None
     last_schedule_check = 0
-    global port_error_count
+    last_log_time = 0
 
     while True:
 
+        # -------------------------------------------------
+        # MODEM CONNECTION
+        # -------------------------------------------------
+
         if ser is None or not ser.is_open:
+
             ser = open_modem()
             last_number = None
 
             if ser:
+                port_error_count = 0
+
                 send_at(ser, "AT")
                 send_at(ser, "ATE0")
                 send_at(ser, "AT+CLIP=1")
                 send_at(ser, "AT+CMGF=1")
-                send_at(ser, 'AT+CSCS="GSM"', log_cmd=True)
-                send_at(ser, 'AT+CPMS="ME","ME","ME"', log_cmd=True)
+
+                send_at(
+                    ser,
+                    'AT+CSCS="GSM"',
+                    log_cmd=True
+                )
+
+                send_at(
+                    ser,
+                    'AT+CPMS="ME","ME","ME"',
+                    log_cmd=True
+                )
+
             else:
                 port_error_count += 1
-                
+
                 log.error(
-                        "Nie można otworzyc portu (%d/%d)",
-                        port_error_count,
-                        MAX_PORT_ERRORS
+                    "Nie można otworzyc portu (%d/%d)",
+                    port_error_count,
+                    MAX_PORT_ERRORS
                 )
 
                 if port_error_count >= MAX_PORT_ERRORS:
+
                     log.critical(
-                            "10 kolejnych bledow portu USB. Restartuje Raspberry PI..."
+                        "10 kolejnych bledow portu USB. "
+                        "Restartuje Raspberry PI..."
                     )
+
                     time.sleep(2)
+
                     subprocess.run(["sudo", "reboot"])
 
                     while True:
@@ -329,33 +473,87 @@ def main():
                 continue
 
         try:
-            if time.time() - last_schedule_check > SCHEDULE_CHECK_INTERVAL:
+
+            # -------------------------------------------------
+            # SCHEDULE
+            # -------------------------------------------------
+
+            if (
+                time.time() - last_schedule_check
+                > SCHEDULE_CHECK_INTERVAL
+            ):
+
                 schedule = load_schedule()
                 number = find_active_forward(schedule)
 
                 if number and number != last_number:
-                    enable_forwarding(ser, number)
+
+                    enable_forwarding(
+                        ser,
+                        number
+                    )
+
                     last_number = number
+
+                    log.info(
+                        "ZMIANA | Aktywne przekierowanie: %s",
+                        last_number
+                    )
+
                 elif not number and last_number:
+
                     disable_forwarding(ser)
+
                     last_number = None
 
-                if last_number:
-                    log.info("Aktualne przekierowanie: %s", last_number)
-                else:
-                    log.info("Brak aktywnego przekierowania")
+                    log.info(
+                        "ZMIANA | Brak aktywnego przekierowania"
+                    )
 
                 last_schedule_check = time.time()
 
+            # -------------------------------------------------
+            # HEARTBEAT
+            # -------------------------------------------------
+
+            now = time.time()
+
+            if now - last_log_time >= HEARTBEAT_INTERVAL:
+
+                if last_number:
+                    log.info(
+                        "HEARTBEAT | Aktualne przekierowanie: %s",
+                        last_number
+                    )
+                else:
+                    log.info(
+                        "HEARTBEAT | Brak aktywnego przekierowania"
+                    )
+
+                last_log_time = now
+
+            # -------------------------------------------------
+            # SMS
+            # -------------------------------------------------
+
             if last_number:
-                process_all_sms(ser, last_number)
+                process_all_sms(
+                    ser,
+                    last_number
+                )
 
         except Exception as e:
-            log.error("Blad petli glownej: %s", e)
+
+            log.error(
+                "Blad petli glownej: %s",
+                e
+            )
+
             try:
                 ser.close()
-            except:
+            except Exception:
                 pass
+
             ser = None
 
         time.sleep(SMS_CHECK_INTERVAL)
