@@ -417,7 +417,6 @@ def main():
 
     while True:
 
-
         if ser is None or not ser.is_open:
 
             ser = open_modem()
@@ -442,6 +441,35 @@ def main():
                     'AT+CPMS="ME","ME","ME"',
                     log_cmd=True
                 )
+
+                # -------------------------------------------------
+                # SYNCHRONIZACJA STANU PRZEKIEROWANIA PO POŁĄCZENIU
+                # -------------------------------------------------
+
+                schedule = load_schedule()
+                number = find_active_forward(schedule)
+
+                if number:
+                    enable_forwarding(ser, number)
+
+                    last_number = number
+
+                    log.info(
+                        "START | Aktywne przekierowanie: %s",
+                        last_number
+                    )
+
+                else:
+                    disable_forwarding(ser)
+
+                    last_number = None
+
+                    log.info(
+                        "START | Brak aktywnego przekierowania – "
+                        "wyłączono poprzednie"
+                    )
+
+                last_schedule_check = time.time()
 
             else:
                 port_error_count += 1
@@ -471,6 +499,9 @@ def main():
 
         try:
 
+            # -------------------------------------------------
+            # SPRAWDZENIE HARMONOGRAMU
+            # -------------------------------------------------
 
             if (
                 time.time() - last_schedule_check
@@ -506,6 +537,9 @@ def main():
 
                 last_schedule_check = time.time()
 
+            # -------------------------------------------------
+            # HEARTBEAT
+            # -------------------------------------------------
 
             now = time.time()
 
@@ -523,6 +557,9 @@ def main():
 
                 last_log_time = now
 
+            # -------------------------------------------------
+            # SMS
+            # -------------------------------------------------
 
             if last_number:
                 process_all_sms(
