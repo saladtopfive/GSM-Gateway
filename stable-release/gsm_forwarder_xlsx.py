@@ -12,7 +12,7 @@ import re
 from openpyxl import load_workbook
 
 
-PORT = "/dev/serial/by-id/usb-SimTech__Incorporated_SimTech__Incorporated_0123456789ABCDEF-if04-port0"
+PORT = "/dev/serial/by-id/usb-SimTech__Incorporated_SimTech__Incorporated_0123456789ABCDEF-if02-port0"
 BAUD = 115200
 
 # This error handling solution is temporary due to an unknown USB protocol error
@@ -349,7 +349,6 @@ def process_all_sms(ser, forward_number):
                 index
             )
 
-
 def load_schedule():
     if not os.path.exists(XLSX_FILE):
         log.warning(
@@ -363,7 +362,14 @@ def load_schedule():
         data_only=True
     )
 
-    ws = wb.active
+    if "schedule" not in wb.sheetnames:
+        log.error(
+            "Brak arkusza 'schedule' w pliku Excel"
+        )
+        return []
+
+    ws = wb["schedule"]
+
     schedule = []
 
     for row in ws.iter_rows(
