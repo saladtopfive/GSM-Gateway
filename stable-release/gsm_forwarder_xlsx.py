@@ -12,7 +12,7 @@ import re
 from openpyxl import load_workbook
 
 
-PORT = "/dev/serial/by-id/usb-SimTech__Incorporated_SimTech__Incorporated_0123456789ABCDEF-if02-port0"
+PORT = "/dev/serial/by-id/usb-SimTech__Incorporated_SimTech__Incorporated_0123456789ABCDEF-if04-port0"
 BAUD = 115200
 
 # This error handling solution is temporary due to an unknown USB protocol error
@@ -349,59 +349,114 @@ def process_all_sms(ser, forward_number):
                 index
             )
 
+
 def load_schedule():
+    MAX_SCHEDULE_ROWS = 5000
+
     if not os.path.exists(XLSX_FILE):
-        log.warning(
-            "Nie znaleziono pliku harmonogramu: %s",
-            XLSX_FILE
-        )
-        return []
+        log.error("Nie znaleziono pliku harmonogramu: %s", XLSX_FILE)
+        return None
 
-    wb = load_workbook(
-        XLSX_FILE,
-        data_only=True
-    )
+    wb = None
 
-    if "schedule" not in wb.sheetnames:
-        log.error(
-            "Brak arkusza 'schedule' w pliku Excel"
-        )
-        return []
-
-    ws = wb["schedule"]
-
-    schedule = []
-
-    for row in ws.iter_rows(
-        min_row=2,
-        values_only=True
-    ):
-        if not row or len(row) < 6:
-            continue
-
-        sd, ed, st, et, _, num = row[:6]
-
-        if not all([sd, ed, st, et]):
-            continue
-
-        number = str(num).strip()
-
-        if not PHONE_REGEX.fullmatch(number):
-            continue
-
-        start = LOCAL_TZ.localize(
-            datetime.datetime.combine(sd, st)
+    try:
+        wb = load_workbook(
+            XLSX_FILE,
+            data_only=True,
+            read_only=False
         )
 
-        end = LOCAL_TZ.localize(
-            datetime.datetime.combine(ed, et)
+        if "schedule" not in wb.sheetnames:
+            raise ValueError("Brak arkusza 'schedule' w pliku Excel")
+
+        ws = wb["schedule"]
+
+        # Maksymalnie 5000 wierszy danych + nagłówek.
+        if ws.max_row > MAX_SCHEDULE_ROWS + 1:
+            raise ValueError(
+                f"Podejrzany zakres arkusza: {ws.max_row} wierszy. "
+                f"Limit: {MAX_SCHEDULE_ROWS + 1}"
+            )
+
+        if ws.max_column < 6:
+            raise ValueError(
+                f"Arkusz ma tylko {ws.max_column} kolumn. "
+                "Wymagane są kolumny A-F."
+            )
+
+        schedule = []
+
+        for row_number, row in enumerate(
+            ws.iter_rows(
+                min_row=2,
+                max_row=ws.max_row,
+                min_col=1,
+                max_col=6,
+                values_only=True
+            ),
+            start=2
+        ):
+            # Całkowicie pusty wiersz pomijamy.
+            if not any(value is not None and value != "" for value in row):
+                continue
+
+            sd, ed, st, et, _, num = row
+
+            if not all(value is not None and value != ""
+                       for value in (sd, ed, st, et, num)):
+                raise ValueError(
+                    f"Niekompletny wpis w wierszu {row_number}"
+                )
+
+            if not isinstance(sd, datetime.date):
+                raise ValueError(f"Nieprawidłowa data początkowa w wierszu {row_number}")
+
+            if not isinstance(ed, datetime.date):
+                raise ValueError(f"Nieprawidłowa data końcowa w wierszu {row_number}")
+
+            if not isinstance(st, datetime.time):
+                raise ValueError(f"Nieprawidłowa godzina początkowa w wierszu {row_number}")
+
+            if not isinstance(et, datetime.time):
+                raise ValueError(f"Nieprawidłowa godzina końcowa w wierszu {row_number}")
+
+            number = str(num).strip()
+
+            if not PHONE_REGEX.fullmatch(number):
+                raise ValueError(
+                    f"Nieprawidłowy numer telefonu w wierszu {row_number}"
+                )
+
+            start = LOCAL_TZ.localize(
+                datetime.datetime.combine(sd, st)
+            )
+
+            end = LOCAL_TZ.localize(
+                datetime.datetime.combine(ed, et)
+            )
+
+            if end < start:
+                raise ValueError(
+                    f"Data końcowa jest wcześniejsza od początkowej "
+                    f"w wierszu {row_number}"
+                )
+
+            schedule.append((start, end, number))
+
+        log.info(
+            "Harmonogram wczytany poprawnie: %d wpisów",
+            len(schedule)
         )
 
-        schedule.append(
-            (start, end, number)
-        )
+        return schedule
 
-    return schedule
+    except Exception as e:
+        log.error("Nie udało się wczytać harmonogramu: %s", e)
+        return None
+
+    finally:
+        if wb is not None:
+            wb.close()
 
 
 def find_active_forward(schedule):
@@ -413,6 +468,7 @@ def find_active_forward(schedule):
 
     return None
 
+
 def main():
     global port_error_count
 
@@ -422,6 +478,10 @@ def main():
     last_log_time = 0
 
     while True:
+
+        # -------------------------------------------------
+        # POLACZENIE Z MODEMEM
+        # -------------------------------------------------
 
         if ser is None or not ser.is_open:
 
@@ -448,32 +508,38 @@ def main():
                     log_cmd=True
                 )
 
-                # -------------------------------------------------
-                # SYNCHRONIZACJA STANU PRZEKIEROWANIA PO POŁĄCZENIU
-                # -------------------------------------------------
+                # -----------------------------------------
+                # SYNCHRONIZACJA STANU PRZEKIEROWANIA
+                # -----------------------------------------
 
                 schedule = load_schedule()
-                number = find_active_forward(schedule)
 
-                if number:
-                    enable_forwarding(ser, number)
-
-                    last_number = number
-
-                    log.info(
-                        "START | Aktywne przekierowanie: %s",
-                        last_number
+                if schedule is None:
+                    log.error(
+                        "START | Nieprawidłowy harmonogram. "
+                        "Nie zmieniam stanu przekierowania."
                     )
 
                 else:
-                    disable_forwarding(ser)
+                    number = find_active_forward(schedule)
 
-                    last_number = None
+                    if number:
+                        enable_forwarding(ser, number)
+                        last_number = number
 
-                    log.info(
-                        "START | Brak aktywnego przekierowania – "
-                        "wyłączono poprzednie"
-                    )
+                        log.info(
+                            "START | Aktywne przekierowanie: %s",
+                            last_number
+                        )
+
+                    else:
+                        disable_forwarding(ser)
+                        last_number = None
+
+                        log.info(
+                            "START | Brak aktywnego przekierowania - "
+                            "wyłączono poprzednie"
+                        )
 
                 last_schedule_check = time.time()
 
@@ -481,7 +547,7 @@ def main():
                 port_error_count += 1
 
                 log.error(
-                    "Nie można otworzyc portu (%d/%d)",
+                    "Nie można otworzyć portu (%d/%d)",
                     port_error_count,
                     MAX_PORT_ERRORS
                 )
@@ -489,8 +555,8 @@ def main():
                 if port_error_count >= MAX_PORT_ERRORS:
 
                     log.critical(
-                        "10 kolejnych bledow portu USB. "
-                        "Restartuje Raspberry PI..."
+                        "10 kolejnych błędów portu USB. "
+                        "Restartuję Raspberry PI..."
                     )
 
                     time.sleep(2)
@@ -503,49 +569,56 @@ def main():
                 time.sleep(5)
                 continue
 
+        # -------------------------------------------------
+        # GLOWNA PETLA
+        # -------------------------------------------------
+
         try:
 
-            # -------------------------------------------------
+            # ---------------------------------------------
             # SPRAWDZENIE HARMONOGRAMU
-            # -------------------------------------------------
+            # ---------------------------------------------
 
             if (
                 time.time() - last_schedule_check
-                > SCHEDULE_CHECK_INTERVAL
+                >= SCHEDULE_CHECK_INTERVAL
             ):
 
                 schedule = load_schedule()
-                number = find_active_forward(schedule)
 
-                if number and number != last_number:
-
-                    enable_forwarding(
-                        ser,
-                        number
+                if schedule is None:
+                    log.error(
+                        "HARMONOGRAM | Błąd odczytu. "
+                        "Zachowuję dotychczasowy stan przekierowania."
                     )
 
-                    last_number = number
+                else:
+                    number = find_active_forward(schedule)
 
-                    log.info(
-                        "ZMIANA | Aktywne przekierowanie: %s",
-                        last_number
-                    )
+                    if number and number != last_number:
 
-                elif not number and last_number:
+                        enable_forwarding(ser, number)
+                        last_number = number
 
-                    disable_forwarding(ser)
+                        log.info(
+                            "ZMIANA | Aktywne przekierowanie: %s",
+                            last_number
+                        )
 
-                    last_number = None
+                    elif not number and last_number:
 
-                    log.info(
-                        "ZMIANA | Brak aktywnego przekierowania"
-                    )
+                        disable_forwarding(ser)
+                        last_number = None
+
+                        log.info(
+                            "ZMIANA | Brak aktywnego przekierowania"
+                        )
 
                 last_schedule_check = time.time()
 
-            # -------------------------------------------------
+            # ---------------------------------------------
             # HEARTBEAT
-            # -------------------------------------------------
+            # ---------------------------------------------
 
             now = time.time()
 
@@ -563,9 +636,9 @@ def main():
 
                 last_log_time = now
 
-            # -------------------------------------------------
-            # SMS
-            # -------------------------------------------------
+            # ---------------------------------------------
+            # OBSLUGA SMS
+            # ---------------------------------------------
 
             if last_number:
                 process_all_sms(
@@ -575,8 +648,8 @@ def main():
 
         except Exception as e:
 
-            log.error(
-                "Blad petli glownej: %s",
+            log.exception(
+                "Błąd pętli głównej: %s",
                 e
             )
 
@@ -588,7 +661,6 @@ def main():
             ser = None
 
         time.sleep(SMS_CHECK_INTERVAL)
-
 
 if __name__ == "__main__":
     main()

@@ -11,7 +11,7 @@ app = Flask(__name__)
 
 LOCAL_TZ = pytz.timezone("Europe/Warsaw")
 
-UPLOAD_PATH = "/home/kp_rpi_logistic_user/GSM-Gateway/stable-release/schedule.xlsx"
+UPLOAD_PATH = "/home/kp_rpi_user/GSM-Gateway/stable-release/schedule.xlsx"
 ALLOWED_EXTENSIONS = {"xlsx"}
 
 PHONE_REGEX = re.compile(r"^(?:\+48)?\d{9}$")
